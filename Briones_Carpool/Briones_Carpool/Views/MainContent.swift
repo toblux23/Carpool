@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import FirebaseAuth
 struct MainContainerView: View {
     enum Tab {
         case home, dashboard, notifications

@@ -1,9 +1,6 @@
 import SwiftUI
-import FirebaseFirestore
-import FirebaseAuth
-import SwiftData
 
-struct NotificationItem: Identifiable {
+struct NotificationItem: Identifiable, Codable {
     let id: String
     let title: String
     let context: String
@@ -11,25 +8,27 @@ struct NotificationItem: Identifiable {
     let isSystem: Bool
     var senderId: String? = nil
     var senderImageData: Data? = nil
-
-    init?(document: [String: Any], id: String) {
-        guard let type = document["type"] as? String,
-              let context = document["context"] as? String,
-              let timestamp = document["created_At"] as? Timestamp else {
-            return nil
-        }
+    
+    init(id: String, title: String, context: String, createdAt: Date, isSystem: Bool, senderId: String? = nil, senderImageData: Data? = nil) {
         self.id = id
-        self.title = type
+        self.title = title
         self.context = context
-        self.createdAt = timestamp.dateValue()
-        self.isSystem = (type == "system")
-        self.senderId = document["sender_id"] as? String
-        self.senderImageData = nil
+        self.createdAt = createdAt
+        self.isSystem = isSystem
+        self.senderId = senderId
+        self.senderImageData = senderImageData
+    }
+    
+    enum CodingKeys: String, CodingKey {
+        case id, title = "type", context
+        case createdAt = "created_at"
+        case isSystem = "is_system"
+        case senderId = "sender_id"
     }
 }
 
 struct NotificationView: View {
-    @Environment(\.modelContext) private var context
+    @EnvironmentObject var supabaseService: SupabaseService
     @State private var todayNotifications: [NotificationItem] = []
     @State private var pastWeekNotifications: [NotificationItem] = []
     @State private var isLoading = true
@@ -84,54 +83,30 @@ struct NotificationView: View {
     }
 
     func loadNotifications() {
-        guard let userId = Auth.auth().currentUser?.uid else {
+        guard supabaseService.currentUser != nil else {
             isLoading = false
             return
         }
 
-        let db = Firestore.firestore()
-        db.collection("profiles").document(userId)
-            .collection("notifications")
-            .order(by: "created_At", descending: true)
-            .getDocuments { snapshot, error in
-                if let error = error {
-                    print("Failed to fetch notifications: \(error)")
-                    self.isLoading = false
-                    return
-                }
+        Task {
+            await MainActor.run {
+                // TODO: Implement notifications with Supabase
+                // For now, show sample data
+                let sampleNotification = NotificationItem(
+                    id: UUID().uuidString,
+                    title: "system",
+                    context: "Notifications will be implemented with Supabase",
+                    createdAt: Date(),
+                    isSystem: true,
+                    senderId: nil,
+                    senderImageData: nil
+                )
                 
-                guard let documents = snapshot?.documents else {
-                    self.isLoading = false
-                    return
-                }
-                
-                let calendar = Calendar.current
-                let now = Date()
-                
-                var notifications = documents.compactMap { NotificationItem(document: $0.data(), id: $0.documentID) }
-                
-                // Fetch sender profile images from SwiftData
-                for i in notifications.indices {
-                    if let senderId = notifications[i].senderId {
-                        let request = FetchDescriptor<UserProfile>(
-                            predicate: #Predicate { profile in profile.userId == senderId }
-                        )
-                        if let profile = try? context.fetch(request).first {
-                            notifications[i].senderImageData = profile.profileImageData
-                        }
-                    }
-                }
-                
-                todayNotifications = notifications.filter {
-                    calendar.isDateInToday($0.createdAt)
-                }
-                pastWeekNotifications = notifications.filter {
-                    let diff = calendar.dateComponents([.day], from: $0.createdAt, to: now).day ?? 0
-                    return diff <= 7 && !calendar.isDateInToday($0.createdAt)
-                }
-                
+                todayNotifications = [sampleNotification]
+                pastWeekNotifications = []
                 isLoading = false
             }
+        }
     }
 }
 

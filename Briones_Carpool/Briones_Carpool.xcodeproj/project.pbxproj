@@ -7,11 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		3F01D4072E72D36000809FDE /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 3F01D4062E72D36000809FDE /* FirebaseFirestore */; };
-		3F6D2E492E828B8100943109 /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = 3F6D2E482E828B8100943109 /* FirebaseStorage */; };
-		3F954E2E2E697F8300962EEA /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 3F954E2D2E697F8300962EEA /* FirebaseAuth */; };
-		3F954E302E697F8300962EEA /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3F954E2F2E697F8300962EEA /* FirebaseCore */; };
-		3F954E322E697F8300962EEA /* FirebaseDatabase in Frameworks */ = {isa = PBXBuildFile; productRef = 3F954E312E697F8300962EEA /* FirebaseDatabase */; };
+		3F2063772E9CDA54003810B0 /* Auth in Frameworks */ = {isa = PBXBuildFile; productRef = 3F2063762E9CDA54003810B0 /* Auth */; };
+		3F2063792E9CDA54003810B0 /* Functions in Frameworks */ = {isa = PBXBuildFile; productRef = 3F2063782E9CDA54003810B0 /* Functions */; };
+		3F20637B2E9CDA54003810B0 /* PostgREST in Frameworks */ = {isa = PBXBuildFile; productRef = 3F20637A2E9CDA54003810B0 /* PostgREST */; };
+		3F20637D2E9CDA54003810B0 /* Realtime in Frameworks */ = {isa = PBXBuildFile; productRef = 3F20637C2E9CDA54003810B0 /* Realtime */; };
+		3F20637F2E9CDA54003810B0 /* Storage in Frameworks */ = {isa = PBXBuildFile; productRef = 3F20637E2E9CDA54003810B0 /* Storage */; };
+		3F2063812E9CDA54003810B0 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 3F2063802E9CDA54003810B0 /* Supabase */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -31,11 +32,12 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				3F954E322E697F8300962EEA /* FirebaseDatabase in Frameworks */,
-				3F01D4072E72D36000809FDE /* FirebaseFirestore in Frameworks */,
-				3F954E302E697F8300962EEA /* FirebaseCore in Frameworks */,
-				3F6D2E492E828B8100943109 /* FirebaseStorage in Frameworks */,
-				3F954E2E2E697F8300962EEA /* FirebaseAuth in Frameworks */,
+				3F2063812E9CDA54003810B0 /* Supabase in Frameworks */,
+				3F20637D2E9CDA54003810B0 /* Realtime in Frameworks */,
+				3F2063772E9CDA54003810B0 /* Auth in Frameworks */,
+				3F20637B2E9CDA54003810B0 /* PostgREST in Frameworks */,
+				3F2063792E9CDA54003810B0 /* Functions in Frameworks */,
+				3F20637F2E9CDA54003810B0 /* Storage in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -78,11 +80,12 @@
 			);
 			name = Briones_Carpool;
 			packageProductDependencies = (
-				3F954E2D2E697F8300962EEA /* FirebaseAuth */,
-				3F954E2F2E697F8300962EEA /* FirebaseCore */,
-				3F954E312E697F8300962EEA /* FirebaseDatabase */,
-				3F01D4062E72D36000809FDE /* FirebaseFirestore */,
-				3F6D2E482E828B8100943109 /* FirebaseStorage */,
+				3F2063762E9CDA54003810B0 /* Auth */,
+				3F2063782E9CDA54003810B0 /* Functions */,
+				3F20637A2E9CDA54003810B0 /* PostgREST */,
+				3F20637C2E9CDA54003810B0 /* Realtime */,
+				3F20637E2E9CDA54003810B0 /* Storage */,
+				3F2063802E9CDA54003810B0 /* Supabase */,
 			);
 			productName = Briones_Carpool;
 			productReference = 3F9F886B2E66A73600DD48C1 /* Briones_Carpool.app */;
@@ -113,7 +116,7 @@
 			mainGroup = 3F9F88622E66A73600DD48C1;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				3F954E2C2E69798E00962EEA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+				3F2063752E9CDA54003810B0 /* XCRemoteSwiftPackageReference "supabase-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 3F9F886C2E66A73600DD48C1 /* Products */;
@@ -345,41 +348,46 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		3F954E2C2E69798E00962EEA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+		3F2063752E9CDA54003810B0 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
+			repositoryURL = "https://github.com/supabase-community/supabase-swift.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 12.2.0;
+				minimumVersion = 2.5.1;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		3F01D4062E72D36000809FDE /* FirebaseFirestore */ = {
+		3F2063762E9CDA54003810B0 /* Auth */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 3F954E2C2E69798E00962EEA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseFirestore;
+			package = 3F2063752E9CDA54003810B0 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Auth;
 		};
-		3F6D2E482E828B8100943109 /* FirebaseStorage */ = {
+		3F2063782E9CDA54003810B0 /* Functions */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 3F954E2C2E69798E00962EEA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseStorage;
+			package = 3F2063752E9CDA54003810B0 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Functions;
 		};
-		3F954E2D2E697F8300962EEA /* FirebaseAuth */ = {
+		3F20637A2E9CDA54003810B0 /* PostgREST */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 3F954E2C2E69798E00962EEA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseAuth;
+			package = 3F2063752E9CDA54003810B0 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = PostgREST;
 		};
-		3F954E2F2E697F8300962EEA /* FirebaseCore */ = {
+		3F20637C2E9CDA54003810B0 /* Realtime */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 3F954E2C2E69798E00962EEA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseCore;
+			package = 3F2063752E9CDA54003810B0 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Realtime;
 		};
-		3F954E312E697F8300962EEA /* FirebaseDatabase */ = {
+		3F20637E2E9CDA54003810B0 /* Storage */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 3F954E2C2E69798E00962EEA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseDatabase;
+			package = 3F2063752E9CDA54003810B0 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Storage;
+		};
+		3F2063802E9CDA54003810B0 /* Supabase */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 3F2063752E9CDA54003810B0 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Supabase;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

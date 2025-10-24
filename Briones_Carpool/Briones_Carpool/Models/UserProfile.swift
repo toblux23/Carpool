@@ -4,20 +4,29 @@
 //
 //  Created by STUDENT on 9/24/25.
 //
-import SwiftData
 import Foundation
 
-@Model
-class UserProfile {
-    @Attribute var id: UUID
-    @Attribute var userId: String
-    @Attribute var profileImageData: Data?
-    @Attribute var licenseImageData: Data?
-
-    init(id: UUID = UUID(), userId: String, profileImageData: Data?, licenseImageData: Data?) {
-        self.id = id
-        self.userId = userId
-        self.profileImageData = profileImageData
-        self.licenseImageData = licenseImageData
+struct UserProfile: Identifiable, Codable {
+    let id: UUID
+    let email: String
+    let fullName: String?
+    let phoneNumber: String?
+    let isDriver: Bool
+    let isRider: Bool
+    let driverLicense: String?
+    let profileImageUrl: String?
+    let licenseImageUrl: String?
+    let createdAt: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case id, email
+        case fullName = "full_name"
+        case phoneNumber = "phone_number"
+        case isDriver = "is_driver"
+        case isRider = "is_rider"
+        case driverLicense = "driver_license"
+        case profileImageUrl = "profile_image_url"
+        case licenseImageUrl = "license_image_url"
+        case createdAt = "created_at"
     }
 }

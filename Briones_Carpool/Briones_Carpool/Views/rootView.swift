@@ -8,15 +8,15 @@
 import SwiftUI
 
 struct RootView: View {
-    @EnvironmentObject var authVM: AuthViewModel
+    @EnvironmentObject var supabaseService: SupabaseService
 
     var body: some View {
         Group {
-            if !authVM.isAuthenticated {
+            if !supabaseService.isAuthenticated {
                 ContentView()
-            } else if !authVM.isProfileCompleted {
+            } else if !supabaseService.isProfileCompleted {
                 MultiStepProfileSetupView {
-                    authVM.isProfileCompleted = true
+                    // Profile completion is handled in SupabaseService
                 }
             } else {
                 MainContainerView()

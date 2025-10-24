@@ -7,28 +7,14 @@
 
 import SwiftUI
 
-import FirebaseCore
-import FirebaseFirestore
-
-class AppDelegate: NSObject, UIApplicationDelegate {
-  func application(_ application: UIApplication,
-                   didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
-    FirebaseApp.configure()
-
-    return true
-  }
-}
-
 @main
 struct Briones_CarpoolApp: App {
-    @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @StateObject var authVM = AuthViewModel()
+    @StateObject var supabaseService = SupabaseService.shared
     
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environmentObject(authVM)
+                .environmentObject(supabaseService)
         }
-        .modelContainer(for: [UserProfile.self])
     }
 }

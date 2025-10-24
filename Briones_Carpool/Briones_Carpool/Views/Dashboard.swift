@@ -1,12 +1,8 @@
 import SwiftUI
-import FirebaseFirestore
-import FirebaseAuth
-import SwiftData
-
 
 // MARK: - RequestsView
 struct RequestsView: View {
-    @Environment(\.modelContext) private var context
+    @EnvironmentObject var supabaseService: SupabaseService
     @State private var requests: [RideRequest] = []
     @State private var isLoading = true
     @State private var alertMessage = ""
@@ -37,136 +33,74 @@ struct RequestsView: View {
             Alert(title: Text("Request Response"), message: Text(alertMessage), dismissButton: .default(Text("OK")))
         }
     }
-
+    
     func loadRequests() {
-        guard let userId = Auth.auth().currentUser?.uid else {
-            isLoading = false
-            return
-        }
         isLoading = true
-        let db = Firestore.firestore()
-        db.collection("rided_requests")
-            .whereField("driver_id", isEqualTo: userId)
-            .whereField("status", isEqualTo: "pending")
-            .getDocuments { snapshot, error in
-                isLoading = false
-                if let error = error {
+        Task {
+            do {
+                let allRequests = try await supabaseService.fetchAllMyRideRequests()
+                await MainActor.run {
+                    // Filter only pending requests for the main view
+                    requests = allRequests.filter { $0.status == .pending }
+                    isLoading = false
+                    print("✅ Loaded \(requests.count) pending requests")
+                }
+            } catch {
+                await MainActor.run {
                     alertMessage = "Failed to load requests: \(error.localizedDescription)"
                     showingAlert = true
-                    return
-                }
-                var tempRequests: [RideRequest] = []
-                let group = DispatchGroup()
-                
-                snapshot?.documents.forEach { doc in
-                    let data = doc.data()
-                    let requesterId = data["rider_id"] as? String ?? ""
-                    let rideId = data["rideId"] as? String ?? ""
-                    let status = data["status"] as? String ?? ""
-                    let ts = data["requestedAt"] as? Timestamp ?? Timestamp(date: Date())
-                    let requestedAt = ts.dateValue()
-                    
-                    
-                    var fullName = "Unknown"
-                    
-                    group.enter()
-                    db.collection("profiles").document(requesterId).getDocument { userDoc, _ in
-                        if let userData = userDoc?.data() {
-                            fullName = userData["fullName"] as? String ?? "Unknown"
-                        }
-                        group.leave()
-                    }
-                    
-                    group.notify(queue: .main) {
-                        let request = FetchDescriptor<UserProfile>(predicate: #Predicate { profile in profile.userId == requesterId })
-                        let profile = try? context.fetch(request).first
-                        let imageData = profile?.profileImageData
-                        
-                        let rideRequest = RideRequest(
-                            id: doc.documentID,
-                            riderId: requesterId,
-                            requesterName: fullName,
-                            requesterImageData: imageData,
-                            requestedAt: requestedAt,
-                            rideId: rideId,
-                            status: status
-                        )
-                        tempRequests.append(rideRequest)
-                        
-                        if tempRequests.count == snapshot?.documents.count {
-                            // Sort by requestedAt descending (most recent first)
-                            requests = tempRequests.sorted { $0.requestedAt > $1.requestedAt }
-                        }
-                    }
-                }
-                
-                if snapshot?.documents.isEmpty ?? true {
-                    requests = []
+                    isLoading = false
                 }
             }
-   }
-
+        }
+    }
+    
     func acceptRequest(_ request: RideRequest) {
-        let db = Firestore.firestore()
-        db.collection("rided_requests").document(request.id)
-            .updateData(["status": "accepted"]) { error in
-                if let error = error {
-                    alertMessage = "Failed to update status: \(error.localizedDescription)"
-                    showingAlert = true
-                    return
-                }
-                let rideRef = db.collection("rides").document(request.rideId)
-                rideRef.updateData([
-                    "passengers": FieldValue.arrayUnion([request.riderId]),
-                    "seatsAvailable": FieldValue.increment(Int64(-1))
-                ]) { error in
-                    if let error = error {
-                        alertMessage = "Failed to update ride: \(error.localizedDescription)"
-                        showingAlert = true
-                        return
-                    }
-                    notifyRider(riderId: request.riderId, rideId: request.rideId, accepted: true)
-                    alertMessage = "Request Accepted."
-                    showingAlert = true
+        Task {
+            do {
+                try await supabaseService.acceptRideRequest(requestId: request.id)
+                await MainActor.run {
+                    // Reload requests to show updated status
                     loadRequests()
+                    alertMessage = "Request accepted! Seats updated."
+                    showingAlert = true
+                }
+            } catch {
+                await MainActor.run {
+                    alertMessage = "Failed to accept request: \(error.localizedDescription)"
+                    showingAlert = true
                 }
             }
+        }
     }
 
     func rejectRequest(_ request: RideRequest) {
-        let db = Firestore.firestore()
-        db.collection("rided_requests").document(request.id)
-            .updateData(["status": "rejected"]) { error in
-                if let error = error {
-                    alertMessage = "Failed to update status: \(error.localizedDescription)"
-                    showingAlert = true
-                } else {
-                    notifyRider(riderId: request.riderId, rideId: request.rideId, accepted: false)
-                    alertMessage = "Request Rejected."
-                    showingAlert = true
+        Task {
+            do {
+                try await supabaseService.rejectRideRequest(requestId: request.id, reason: nil)
+                await MainActor.run {
+                    // Reload requests to show updated status
                     loadRequests()
+                    alertMessage = "Request rejected."
+                    showingAlert = true
+                }
+            } catch {
+                await MainActor.run {
+                    alertMessage = "Failed to reject request: \(error.localizedDescription)"
+                    showingAlert = true
                 }
             }
+        }
     }
 
     func notifyRider(riderId: String, rideId: String, accepted: Bool) {
-        let db = Firestore.firestore()
-        let contextText = accepted ? "Your ride request was accepted." : "Your ride request was rejected."
-        let notificationData: [String: Any] = [
-            "type": "ride_request_status",
-            "ride_id": rideId,
-            "context": contextText,
-            "created_At": Timestamp(date: Date()),
-            "is_read": false
-        ]
-        db.collection("profiles").document(riderId)
-            .collection("notifications")
-            .addDocument(data: notificationData)
+        // TODO: Implement notifications with Supabase
+        print("Notification: Ride request \(accepted ? "accepted" : "rejected") for rider \(riderId)")
     }
 }
 
 struct RidesView: View {
-    @Environment(\.modelContext) private var context
+    @EnvironmentObject var supabaseService: SupabaseService
     @State private var rides: [Ride] = []
     @State private var isLoading = true
     @State private var alertMessage = ""
@@ -188,16 +122,18 @@ struct RidesView: View {
                             RideCard(
                                 driverName: ride.driverName ?? "Loading...",
                                 driverType: "Driver",
-                                driverImageData: ride.driverImageData,
+                                driverImageData: nil,
                                 fromLocation: ride.fromLocation,
                                 toLocation: ride.toLocation,
-                                departureTime: ride.departureTime,
-                                arrivalTime: ride.arrivalTime,
-                                travelFee: ride.travelFee,
-                                timeToTravel: ride.timeToTravel,
-                                showRate: false
+                                departureTime: formattedDate(ride.departureTime),
+                                arrivalTime: ride.estimatedArrivalTime != nil ? formattedDate(ride.estimatedArrivalTime!) : "N/A",
+                                travelFee: Int(ride.pricePerSeat),
+                                timeToTravel: formatDuration(from: ride.departureTime, to: ride.estimatedArrivalTime),
+                                showRate: false,
+                                onDelete: {
+                                    deleteRide(rideId: ride.id)
+                                }
                             )
-
                         }
                     }
                     .padding()
@@ -221,123 +157,61 @@ struct RidesView: View {
         formatter.dateStyle = .medium
         return formatter.string(from: date)
     }
+    
+    func formatDuration(from start: Date, to end: Date?) -> String {
+        guard let end = end else { return "N/A" }
+        let duration = end.timeIntervalSince(start)
+        let hours = Int(duration) / 3600
+        let minutes = Int(duration) / 60 % 60
+        
+        if hours > 0 {
+            return "\(hours)h \(minutes)m"
+        } else {
+            return "\(minutes) min"
+        }
+    }
+    
+    func deleteRide(rideId: UUID) {
+        Task {
+            do {
+                try await supabaseService.deleteRide(rideId: rideId)
+                await MainActor.run {
+                    rides.removeAll { $0.id == rideId }
+                    alertMessage = "Ride deleted successfully"
+                    showingAlert = true
+                }
+            } catch {
+                await MainActor.run {
+                    alertMessage = "Failed to delete ride: \(error.localizedDescription)"
+                    showingAlert = true
+                }
+            }
+        }
+    }
 
     // MARK: - Load Rides
     func loadRides() {
-        guard let userId = Auth.auth().currentUser?.uid else {
+        guard supabaseService.currentUser != nil else {
             isLoading = false
             return
         }
         isLoading = true
-        let db = Firestore.firestore()
-        var fetchedRides: [Ride] = []
-        let group = DispatchGroup()
-
-        group.enter()
-        db.collection("rides")
-            .whereField("driverId", isEqualTo: userId)
-            .getDocuments { snapshot, _ in
-                if let snapshot = snapshot {
-                    for doc in snapshot.documents {
-                        let ride = createRide(from: doc)
-                        fetchedRides.append(ride)
-                    }
+        
+        Task {
+            do {
+                // TODO: Fetch user's rides from Supabase (both driver and passenger rides)
+                rides = try await supabaseService.fetchMyRidesAsDriver()
+                await MainActor.run {
+                    isLoading = false
                 }
-                group.leave()
-            }
-
-        group.enter()
-        db.collection("rides")
-            .whereField("passengers", arrayContains: userId)
-            .getDocuments { snapshot, _ in
-                if let snapshot = snapshot {
-                    for doc in snapshot.documents {
-                        let ride = createRide(from: doc)
-                        if !fetchedRides.contains(where: { $0.id == ride.id }) {
-                            fetchedRides.append(ride)
-                        }
-                    }
+            } catch {
+                await MainActor.run {
+                    alertMessage = "Failed to load rides: \(error.localizedDescription)"
+                    showingAlert = true
+                    isLoading = false
                 }
-                group.leave()
-            }
-
-        group.notify(queue: .main) {
-            fetchDriverNames(for: fetchedRides)
-        }
-    }
-
-    func fetchDriverNames(for rides: [Ride]) {
-        let db = Firestore.firestore()
-        var updatedRides = rides
-        let group = DispatchGroup()
-
-        for (index, ride) in rides.enumerated() {
-            group.enter()
-            db.collection("profiles").document(ride.driverId).getDocument { snapshot, _ in
-                var name = "Unknown"
-                if let data = snapshot?.data(), let n = data["fullName"] as? String {
-                    name = n
-                }
-
-                let driverId = ride.driverId
-                let fetchRequest = FetchDescriptor<UserProfile>(
-                    predicate: #Predicate { profile in
-                        profile.userId == driverId
-                    }
-                )
-                if let profile = try? context.fetch(fetchRequest).first {
-                    updatedRides[index].driverImageData = profile.profileImageData
-                } else {
-                    updatedRides[index].driverImageData = nil
-                }
-                updatedRides[index].driverName = name
-                group.leave()
             }
         }
-
-        group.notify(queue: .main) {
-            self.rides = updatedRides
-            self.isLoading = false
-        }
-    }
-
-    // MARK: - Create Ride from Firestore Document
-    func createRide(from doc: DocumentSnapshot) -> Ride {
-        let data = doc.data() ?? [:]
-        let rideId = doc.documentID
-        let driverId = data["driverId"] as? String ?? ""
-        let fromLocation = data["departureFrom"] as? String ?? ""
-        let toLocation = data["departureTo"] as? String ?? ""
-        let departureTimestamp = data["departureDateTime"] as? Timestamp ?? Timestamp(date: Date())
-        let arrivalTimestamp = data["arrivalDateTime"] as? Timestamp
-        let travelFee = data["price"] as? Int ?? 0
-        let seatsAvailable = data["seatsAvailable"] as? Int ?? 0
-        let timeToTravel = data["timeToTravel"] as? String ?? ""
-
-        // format timestamps to String
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-
-        let departureTimeString = formatter.string(from: departureTimestamp.dateValue())
-        let arrivalTimeString: String? = {
-            guard let at = arrivalTimestamp else { return nil }
-            return formatter.string(from: at.dateValue())
-        }()
-
-        return Ride(
-            id: rideId,
-            fromLocation: fromLocation,
-            toLocation: toLocation,
-            departureTime: departureTimeString,
-            arrivalTime: arrivalTimeString ?? "",
-            travelFee: travelFee,
-            seatsAvailable: seatsAvailable,
-            timeToTravel: timeToTravel,
-            driverId: driverId,
-            driverName: nil,
-            driverImageData: nil
-        )
     }
 
 
@@ -367,9 +241,9 @@ struct RideRequestCard: View {
                         .foregroundColor(.gray)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(request.requesterName)
+                    Text(request.requesterName ?? "Unknown Rider")
                         .font(.headline)
-                    Text(DateFormatter.localizedString(from: request.requestedAt, dateStyle: .medium, timeStyle: .short))
+                    Text(DateFormatter.localizedString(from: request.createdAt, dateStyle: .medium, timeStyle: .short))
                         .font(.caption)
                         .foregroundColor(.gray)
                 }
@@ -452,6 +326,7 @@ struct RideCard: View {
     let travelFee: Int
     let timeToTravel: String
     let showRate: Bool
+    var onDelete: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 12) {
@@ -485,6 +360,17 @@ struct RideCard: View {
                         .background(Color(red: 128/255, green: 0, blue: 0))
                         .cornerRadius(8)
                 } else {
+                    if let onDelete = onDelete {
+                        Button(action: onDelete) {
+                            Image(systemName: "trash.fill")
+                                .foregroundColor(.white)
+                                .padding(8)
+                                .background(Color.red)
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
+                    
                     Button("Details") {}
                         .buttonStyle(PlainButtonStyle())
                         .foregroundColor(.white)
@@ -647,22 +533,35 @@ struct ReviewTab: View {
 // MARK: - Main dashboard view including RequestsView integration with tabs
 
 struct DashboardView: View {
+    @EnvironmentObject var supabaseService: SupabaseService
     @State private var selectedTab = 0
+    @State private var userName: String = "User"
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Dashboard")
-                    .font(.title2)
-                    .fontWeight(.bold)
-                    .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Hello, \(userName)")
+                        .font(.title2)
+                        .fontWeight(.bold)
+                        .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                    Text(selectedTab == 0 ? "Your Rides" : selectedTab == 1 ? "Ride Requests" : "Reviews")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
                 Spacer()
-                Text(selectedTab == 0 ? "Your Rides" : selectedTab == 1 ? "Ride Requests" : "Review")
-                    .font(.title2)
-                    .fontWeight(.bold)
             }
             .padding(.horizontal, 18)
             .padding(.top, 20)
+            .onAppear {
+                Task {
+                    if let profile = try? await supabaseService.getCurrentUserProfile() {
+                        await MainActor.run {
+                            userName = profile.fullName ?? "User"
+                        }
+                    }
+                }
+            }
 
             HStack(spacing: 0) {
                 Button(action: { selectedTab = 0 }) {

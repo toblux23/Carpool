@@ -1,22 +1,17 @@
 import SwiftUI
-import FirebaseAuth
-import SwiftData
-import FirebaseFirestore
 struct HomeView: View {
     @State private var showingFindRide = false
     @State private var showingCreateRide = false
     @State private var navigateToProfile = false
 
-    @EnvironmentObject var authVM: AuthViewModel
-    @Environment(\.modelContext) private var context
+    @EnvironmentObject var supabaseService: SupabaseService
+    
     private var localUserId: String? {
-        authVM.userId
+        supabaseService.currentUser?.id.uuidString
     }
-    @Query var profiles: [UserProfile]
-
-    var currentProfile: UserProfile? {
-        profiles.first { $0.userId == authVM.userId }
-    }
+    @State private var currentProfile: UserProfile? = nil
+    @State private var userName: String = "User"
+    @State private var profileImageUrl: String? = nil
     
     var body: some View {
         NavigationStack
@@ -29,7 +24,7 @@ struct HomeView: View {
                         Text("GOOD DAY,")
                             .font(.system(size: 32, weight: .light))
                             .foregroundColor(.black)
-                        Text(authVM.userProfile?["fullName"] as? String ?? "User")
+                        Text(userName)
                             .font(.system(size: 36, weight: .bold))
                             .foregroundColor(.black)
                     }
@@ -41,22 +36,30 @@ struct HomeView: View {
                         print("Profile Image tapped")
                         navigateToProfile = true
                     }) {
-                        if let imageData = currentProfile?.profileImageData,
-                           let uiImage = UIImage(data: imageData) {
-                            Image(uiImage: uiImage)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 48, height: 48)
-                                .clipShape(Circle())
-                                .overlay(Circle().stroke(Color.white, lineWidth: 2))
-                                .shadow(radius: 2)
-                                .padding(.trailing, 20)
+                        if let imageUrl = profileImageUrl, let url = URL(string: imageUrl) {
+                            AsyncImage(url: url) { image in
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 48, height: 48)
+                                    .clipShape(Circle())
+                                    .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                                    .shadow(radius: 2)
+                            } placeholder: {
+                                Image(systemName: "person.crop.circle.fill")
+                                    .resizable()
+                                    .frame(width: 48, height: 48)
+                                    .foregroundColor(.gray)
+                                    .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                                    .shadow(radius: 2)
+                            }
+                            .padding(.trailing, 20)
                         } else {
-                            Image(systemName: "person.crop.circle")
+                            Image(systemName: "person.crop.circle.fill")
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
                                 .frame(width: 48, height: 48)
-                                .clipShape(Circle())
+                                .foregroundColor(.gray)
                                 .overlay(Circle().stroke(Color.white, lineWidth: 2))
                                 .shadow(radius: 2)
                                 .padding(.trailing, 20)
@@ -121,10 +124,19 @@ struct HomeView: View {
             .background(Color.white)
             .edgesIgnoringSafeArea(.all)
             .navigationBarBackButtonHidden(true)
-
+            .onAppear {
+                Task {
+                    if let profile = try? await supabaseService.getCurrentUserProfile() {
+                        await MainActor.run {
+                            userName = profile.fullName ?? "User"
+                            profileImageUrl = profile.profileImageUrl
+                        }
+                    }
+                }
+            }
             .navigationDestination(isPresented: $navigateToProfile) {
                 ProfileView()
-                    .environmentObject(authVM)
+                    .environmentObject(supabaseService)
             }
         }
     }
@@ -133,7 +145,7 @@ struct HomeView: View {
 
 // MARK: - ProfileView
 struct ProfileView: View {
-    @EnvironmentObject var authVM: AuthViewModel
+    @EnvironmentObject var supabaseService: SupabaseService
     @State private var profileImageData: Data? = nil
     @State private var fullName: String = "Driver Name"
     @State private var status: String = "pending"
@@ -255,10 +267,12 @@ struct ProfileView: View {
 
                 // Sign Out
                 Button(action: {
-                    do {
-                        try authVM.signOut()
-                    } catch {
-                        print("Sign-out failed: \(error.localizedDescription)")
+                    Task {
+                        do {
+                            try await supabaseService.signOut()
+                        } catch {
+                            print("Sign-out failed: \(error.localizedDescription)")
+                        }
                     }
                 }) {
                     Text("Sign Out")
@@ -280,27 +294,18 @@ struct ProfileView: View {
     }
 
     func fetchProfileData() {
-        guard let userId = authVM.userId else { return }
-        let db = Firestore.firestore()
-        db.collection("profiles").document(userId).getDocument { document, error in
-            if let document = document, document.exists {
-                let data = document.data()
-                fullName = data?["fullName"] as? String ?? "Driver Name"
-                status = data?["status"] as? String ?? "pending"
-                if let timestamp = data?["createdAt"] as? Timestamp {
-                    createdAt = timestamp.dateValue()
-                }
-            } else if let error = error {
-                print("Error fetching profile: \(error.localizedDescription)")
-            }
-        }
+        guard supabaseService.currentUser != nil else { return }
+        // TODO: Implement with Supabase
+        // For now, just use sample data
+        fullName = "Sample User"
+        status = "approved"
     }
 }
 
 #Preview {
     NavigationStack {
         HomeView()
-            .environmentObject(AuthViewModel())
+            .environmentObject(SupabaseService.shared)
     }
 
 }

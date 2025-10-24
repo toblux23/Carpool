@@ -52,8 +52,7 @@ struct ContentView: View {
                     .padding(.top, 32)
                     
                     VStack(alignment: .leading, spacing: 0) {
-                        NavigationLink(destination:AuthContainerView().environmentObject(AuthViewModel())
-) {
+                        NavigationLink(destination: AuthContainerView().environmentObject(SupabaseService.shared)) {
                             Text("Get Started")
                                 .font(.headline)
                                 .fontWeight(.bold)

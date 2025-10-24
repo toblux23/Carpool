@@ -1,15 +1,11 @@
 import SwiftUI
-import FirebaseFirestore
-import FirebaseAuth
-import SwiftData
 
 
 
 struct FindRideView: View {
-    @State private var userRideRequests: [String: (requestId: String, riderId: String)] = [:]
+    @State private var rideRequests: [UUID: RideRequest] = [:] // Map ride ID to request
     @Environment(\.dismiss) var dismiss
-    @Environment(\.modelContext) private var context
-    @EnvironmentObject var authVM: AuthViewModel
+    @EnvironmentObject var supabaseService: SupabaseService
     @State private var searchText = ""
     @State private var rides: [Ride] = []
     @State private var showingAlert = false
@@ -18,28 +14,63 @@ struct FindRideView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                HStack {
-                    Button(action: { dismiss() }) {
-                        Image(systemName: "arrow.left")
+            ZStack {
+                // Background gradient
+                LinearGradient(
+                    gradient: Gradient(colors: [
+                        Color(red: 128/255, green: 0, blue: 0).opacity(0.05),
+                        Color.white
+                    ]),
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
+                
+                VStack(spacing: 0) {
+                    // Header
+                    HStack {
+                        Button(action: { dismiss() }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text("Back")
+                                    .font(.system(size: 16, weight: .medium))
+                            }
                             .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
-                            .imageScale(.large)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.white)
+                            .cornerRadius(20)
+                            .shadow(color: Color.black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        }
+                        Spacer()
                     }
-                    Spacer()
-                    Text("Find Ride")
-                        .font(.title2)
-                        .bold()
-                        .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
-                        .frame(maxWidth: .infinity, alignment: .center)
-                    Spacer()
-                }
-                .padding(.vertical, 8)
-                .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal)
+                    
+                    // Title
+                    HStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass.circle.fill")
+                            .font(.system(size: 28))
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                        Text("Find Ride")
+                            .font(.system(size: 32, weight: .bold))
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.bottom, 16)
 
-                TextField("Where are you off to ?", text: $searchText)
-                    .padding(10)
-                    .background(Color(.systemGray6))
-                    .cornerRadius(10)
+                    // Search Bar
+                    HStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundColor(.secondary)
+                        TextField("Where are you off to?", text: $searchText)
+                            .font(.system(size: 16))
+                    }
+                    .padding(14)
+                    .background(Color.white)
+                    .cornerRadius(16)
+                    .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 4)
                     .padding(.horizontal)
 
                 if isLoading {
@@ -50,45 +81,60 @@ struct FindRideView: View {
                         .foregroundColor(.gray)
                 } else {
                     ScrollView {
-                        VStack(spacing: 18) {
-                            Text("Nearby Rides")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 4)
-                                .padding(.leading, 16)
+                        VStack(spacing: 20) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "location.circle.fill")
+                                    .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                                Text("Nearby Rides")
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundColor(.primary)
+                                Spacer()
+                                Text("\(rides.filter { searchText.isEmpty ? true : $0.toLocation.localizedCaseInsensitiveContains(searchText) }.count)")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color(red: 128/255, green: 0, blue: 0))
+                                    .cornerRadius(12)
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.top, 16)
                             ForEach(rides.filter { searchText.isEmpty ? true : $0.toLocation.localizedCaseInsensitiveContains(searchText) }) { ride in
-                                let rideRequestInfo = userRideRequests[ride.id]
-                                let requested = rideRequestInfo != nil
-                                let riderId = rideRequestInfo?.riderId
-                                let isOwnerRequest = riderId == Auth.auth().currentUser?.uid
-                                let isCreator = ride.driverId == Auth.auth().currentUser?.uid
+                                let request = rideRequests[ride.id]
+                                let isCreator = ride.driverId == supabaseService.currentUser?.id
 
                                 // Creator sees Delete button
                                 if isCreator {
-                                    RideCardView(ride: ride, requested: false, onRequest: {}, onCancel: {
-                                        deleteRide(rideId: ride.id)
-                                    }, deleteMode: true)
+                                    RideCardView(
+                                        ride: ride,
+                                        request: nil,
+                                        onRequest: {},
+                                        onCancel: { deleteRide(rideId: ride.id) },
+                                        deleteMode: true
+                                    )
                                     .padding(.horizontal, 8)
                                 } else {
                                     // Normal user sees Request or Cancel based on request status
-                                    RideCardView(ride: ride, requested: requested, onRequest: {
-                                        createRideRequest(for: ride)
-                                    }, onCancel: {
-                                        if isOwnerRequest, let requestId = rideRequestInfo?.requestId {
-                                            cancelRideRequest(requestId: requestId)
-                                        } else {
-                                            alertMessage = "You can only cancel your own ride requests."
-                                            showingAlert = true
-                                        }
-                                    }, deleteMode: false)
+                                    RideCardView(
+                                        ride: ride,
+                                        request: request,
+                                        onRequest: { createRideRequest(for: ride) },
+                                        onCancel: { 
+                                            if let request = request {
+                                                cancelRideRequest(request: request)
+                                            }
+                                        },
+                                        deleteMode: false
+                                    )
                                     .padding(.horizontal, 8)
                                 }
                             }
                         }
+                        .padding(.bottom, 20)
                     }
                 }
             }
-            .background(Color(.systemGray6))
+            }
             .navigationBarBackButtonHidden(true)
             .onAppear(perform: loadRides)
             .alert(isPresented: $showingAlert) {
@@ -97,280 +143,343 @@ struct FindRideView: View {
         }
     }
 
-    func loadUserPendingRequests(for userId: String, completion: @escaping () -> Void) {
-        let db = Firestore.firestore()
-        db.collection("rided_requests")
-            .whereField("status", in: ["pending", "accepted"])
-            .getDocuments { snapshot, error in
-                if let docs = snapshot?.documents {
-                    userRideRequests = Dictionary(uniqueKeysWithValues: docs.compactMap { doc in
-                        guard let rideId = doc.data()["rideId"] as? String,
-                              let riderId = doc.data()["rider_id"] as? String else { return nil }
-                        return (rideId, (doc.documentID, riderId))
-                    })
-                }
-                completion()
-            }
-    }
-
     func loadRides() {
-        guard let userId = Auth.auth().currentUser?.uid else {
-            isLoading = false
-            return
-        }
-
-        loadUserPendingRequests(for: userId) {
-            let db = Firestore.firestore()
-            db.collection("rides").getDocuments { snapshot, error in
+        Task {
+            do {
+                isLoading = true
+                rides = try await supabaseService.fetchAvailableRides()
+                
+                // Load user's ride requests
+                await loadUserRequests()
+                
                 isLoading = false
-                if let error = error {
+            } catch {
+                await MainActor.run {
                     alertMessage = "Failed to load rides: \(error.localizedDescription)"
                     showingAlert = true
-                    return
-                }
-                var fetchedRides: [Ride] = []
-                let now = Date()
-                for doc in snapshot?.documents ?? [] {
-                    if var ride = Ride(document: doc.data(), id: doc.documentID) {
-
-                        // filter out past rides
-                        if let timestamp = doc.data()["departureDateTime"] as? Timestamp {
-                            if timestamp.dateValue() < now {
-                                continue
-                            }
-                        }
-
-                        let driverId = ride.driverId
-                        let request = FetchDescriptor<UserProfile>(
-                            predicate: #Predicate { profile in
-                                profile.userId == driverId
-                            })
-                        if let profile = try? context.fetch(request).first {
-                            ride.driverImageData = profile.profileImageData
-                        }
-                        db.collection("profiles").document(driverId).getDocument { userDoc, _ in
-                            if let userData = userDoc?.data() {
-                                ride.driverName = userData["fullName"] as? String ?? "Unknown Driver"
-                            } else {
-                                ride.driverName = "Unknown Driver"
-                            }
-                            DispatchQueue.main.async {
-                                fetchedRides.append(ride)
-                                self.rides = fetchedRides
-                            }
-                        }
-                    }
+                    isLoading = false
                 }
             }
+        }
+    }
+    
+    func loadUserRequests() async {
+        do {
+            let requests = try await supabaseService.fetchMyRideRequests()
+            await MainActor.run {
+                // Map requests by ride ID for quick lookup
+                rideRequests = Dictionary(uniqueKeysWithValues: requests.map { ($0.rideId, $0) })
+                print("✅ Loaded \(requests.count) user requests")
+            }
+        } catch {
+            print("⚠️ Failed to load user requests: \(error)")
         }
     }
 
     func createRideRequest(for ride: Ride) {
-        guard let user = Auth.auth().currentUser else {
+        guard supabaseService.currentUser != nil else {
             alertMessage = "You must be signed in to request a ride."
             showingAlert = true
             return
         }
-        let db = Firestore.firestore()
-        let requestData: [String: Any] = [
-            "rider_id": user.uid,
-            "rideId": ride.id,
-            "driver_id": ride.driverId,
-            "requestedAt": Timestamp(date: Date()),
-            "status": "pending"
-        ]
-        db.collection("rided_requests").addDocument(data: requestData) { error in
-            if let error = error {
-                alertMessage = "Failed to send ride request: \(error.localizedDescription)"
-            } else {
-                alertMessage = "Successfully requested this ride!"
-                createDriverNotification(driverId: ride.driverId, riderId: user.uid, rideId: ride.id)
-            }
+        
+        // Check if no seats available
+        if ride.availableSeats <= 0 {
+            alertMessage = "Sorry, no seats available for this ride."
             showingAlert = true
+            return
         }
-    }
-
-
-    func cancelRideRequest(requestId: String) {
-        let db = Firestore.firestore()
-        db.collection("rided_requests").document(requestId).delete { error in
-            if let error = error {
-                alertMessage = "Failed to cancel request: \(error.localizedDescription)"
-            } else {
-                alertMessage = "Successfully cancelled your ride request."
-                // reload after cancel
-                if let userId = Auth.auth().currentUser?.uid {
-                    loadUserPendingRequests(for: userId) {
-                        loadRides()
-                    }
+        
+        Task {
+            do {
+                let request = try await supabaseService.requestRide(rideId: ride.id, seatsRequested: 1, message: nil)
+                await MainActor.run {
+                    // Add to local tracking
+                    rideRequests[ride.id] = request
+                    alertMessage = "Successfully requested this ride! Total: ₱\(Int(request.totalPrice ?? 0))"
+                    showingAlert = true
+                }
+            } catch {
+                await MainActor.run {
+                    alertMessage = "Failed to send ride request: \(error.localizedDescription)"
+                    showingAlert = true
                 }
             }
-            showingAlert = true
         }
     }
 
-    func deleteRide(rideId: String) {
-        let db = Firestore.firestore()
-        db.collection("rides").document(rideId).delete { error in
-            if let error = error {
-                alertMessage = "Failed to delete ride: \(error.localizedDescription)"
-            } else {
-                alertMessage = "Ride deleted successfully."
-                loadRides() // refresh rides list
-            }
-            showingAlert = true
-        }
-    }
 
-    func createDriverNotification(driverId: String, riderId: String, rideId: String) {
-        let db = Firestore.firestore()
-        db.collection("profiles").document(riderId).getDocument { docSnapshot, _ in
-            let riderFullName = docSnapshot?.data()?["fullName"] as? String ?? "Someone"
-            let notificationData: [String: Any] = [
-                "sender_id": riderId,
-                "receiver_id": driverId,
-                "ride_id": rideId,
-                "context": "\(riderFullName) requested a ride with you",
-                "created_At": Timestamp(date: Date()),
-                "is_read": false,
-                "type": "ride_request"
-            ]
-            db.collection("profiles").document(driverId)
-                .collection("notifications")
-                .addDocument(data: notificationData) { error in
-                    if let error = error {
-                        print("Error creating notification: \(error.localizedDescription)")
-                    }
+    func cancelRideRequest(request: RideRequest) {
+        Task {
+            do {
+                try await supabaseService.cancelRideRequest(requestId: request.id)
+                await MainActor.run {
+                    // Remove from local tracking
+                    rideRequests.removeValue(forKey: request.rideId)
+                    alertMessage = "Ride request cancelled successfully."
+                    showingAlert = true
                 }
+            } catch {
+                await MainActor.run {
+                    alertMessage = "Failed to cancel request: \(error.localizedDescription)"
+                    showingAlert = true
+                }
+            }
         }
+    }
+
+    func deleteRide(rideId: UUID) {
+        print("Notification system will be implemented with Supabase")
+    }
+    
+    func formatTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
     }
 }
 
-extension Ride {
-    init?(document: [String: Any], id: String) {
-        guard
-            let fromLocation = document["departureFrom"] as? String,
-            let toLocation = document["departureTo"] as? String,
-            let timestamp = document["departureDateTime"] as? Timestamp,
-            let travelFee = document["price"] as? Int,
-            let seatsAvailable = document["seatsAvailable"] as? Int,
-            let driverId = document["driverId"] as? String
-        else { return nil }
-
-        let dateFormatter = DateFormatter()
-        dateFormatter.timeStyle = .short
-
-        self.id = id
-        self.fromLocation = fromLocation
-        self.toLocation = toLocation
-        self.departureTime = dateFormatter.string(from: timestamp.dateValue())
-        self.arrivalTime = ""
-        self.travelFee = travelFee
-        self.seatsAvailable = seatsAvailable
-        self.timeToTravel = ""
-        self.driverId = driverId
-        self.driverName = nil
-        self.driverImageData = nil
-    }
-}
+// Firebase extension removed - now using Supabase models
 
 struct RideCardView: View {
     let ride: Ride
-    let requested: Bool
+    let request: RideRequest? // nil if not requested, contains request if requested
     let onRequest: () -> Void
     let onCancel: () -> Void
     let deleteMode: Bool  // when true show Delete button instead of Request/Cancel
+    
+    // Helper function to format time
+    private func formatTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center) {
-                if let data = ride.driverImageData,
-                   let uiImage = UIImage(data: data) {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .frame(width: 54, height: 54)
-                        .clipShape(Circle())
-                        .overlay(Circle().stroke(Color(.systemGray5), lineWidth: 2))
-                } else {
-                    Image(systemName: "car.fill")
-                        .resizable()
-                        .frame(width: 54, height: 54)
-                        .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
-                        .clipShape(Circle())
-                        .overlay(Circle().stroke(Color(.systemGray5), lineWidth: 2))
+        VStack(spacing: 16) {
+            // Driver Info
+            HStack(alignment: .center, spacing: 12) {
+                // Driver Image
+                ZStack {
+                    Circle()
+                        .fill(Color(red: 128/255, green: 0, blue: 0).opacity(0.1))
+                        .frame(width: 60, height: 60)
+                    
+                    if let imageUrl = ride.driverImageUrl, let url = URL(string: imageUrl) {
+                        AsyncImage(url: url) { image in
+                            image
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 56, height: 56)
+                                .clipShape(Circle())
+                        } placeholder: {
+                            Image(systemName: "person.circle.fill")
+                                .resizable()
+                                .frame(width: 40, height: 40)
+                                .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                        }
+                    } else {
+                        Image(systemName: "person.circle.fill")
+                            .resizable()
+                            .frame(width: 40, height: 40)
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                    }
                 }
-                VStack(alignment: .leading) {
+                
+                VStack(alignment: .leading, spacing: 4) {
                     Text(ride.driverName ?? "Loading...")
-                        .font(.headline)
-                        .foregroundColor(.black)
-                    Text("\(ride.fromLocation) ➔ \(ride.toLocation)")
-                        .font(.subheadline)
-                        .foregroundColor(.gray)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(.primary)
+                    
+                    if let rating = ride.driverRating {
+                        HStack(spacing: 4) {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(.yellow)
+                            Text(String(format: "%.1f", rating))
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(.secondary)
+                        }
+                    }
                 }
-                Spacer()
+                
+                // Action Button
                 if deleteMode {
                     Button(action: onCancel) {
-                        Text("Delete")
-                            .font(.subheadline)
+                        HStack(spacing: 6) {
+                            Image(systemName: "trash.fill")
+                            Text("Delete")
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(Color.red)
+                        .cornerRadius(12)
+                    }
+                } else if let request = request {
+                    // Show status and cancel button based on request status
+                    VStack(spacing: 4) {
+                        if request.status == .accepted {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle.fill")
+                                Text("Accepted")
+                            }
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 5)
-                            .background(Color.red)
-                            .cornerRadius(8)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Color.green)
+                            .cornerRadius(12)
+                        } else if request.status == .rejected {
+                            HStack(spacing: 6) {
+                                Image(systemName: "xmark.circle.fill")
+                                Text("Rejected")
+                            }
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Color.red.opacity(0.7))
+                            .cornerRadius(12)
+                        } else {
+                            // Pending - show cancel button
+                            Button(action: onCancel) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "xmark.circle.fill")
+                                    Text("Cancel")
+                                }
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .background(Color.orange)
+                                .cornerRadius(12)
+                            }
+                        }
                     }
                 } else {
-                    Button(action: requested ? onCancel : onRequest) {
-                        Text(requested ? "Cancel" : "Request")
-                            .font(.subheadline)
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 5)
-                            .background(Color(red: 128/255, green: 0, blue: 0))
-                            .cornerRadius(8)
+                    // No request - show request button
+                    Button(action: onRequest) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                            Text("Request")
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(
+                            LinearGradient(
+                                gradient: Gradient(colors: [
+                                    Color(red: 128/255, green: 0, blue: 0),
+                                    Color(red: 160/255, green: 0, blue: 0)
+                                ]),
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .cornerRadius(12)
+                        .shadow(color: Color(red: 128/255, green: 0, blue: 0).opacity(0.3), radius: 4, x: 0, y: 2)
                     }
+                    .disabled(ride.availableSeats <= 0)
+                    .opacity(ride.availableSeats <= 0 ? 0.5 : 1.0)
                 }
             }
-            .padding(.vertical, 7)
-            .padding(.horizontal, 8)
-
-            HStack {
-                Text("₱\(ride.travelFee)")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                Text("\(ride.seatsAvailable) seat(s)")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                Text(ride.departureTime)
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
+            
+            Divider()
+            
+            // Route Info
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Color(red: 128/255, green: 0, blue: 0).opacity(0.1))
+                            .frame(width: 32, height: 32)
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                    }
+                    Text(ride.fromLocation)
+                        .font(.system(size: 16, weight: .medium))
+                    Spacer()
+                }
+                
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Color(red: 128/255, green: 0, blue: 0).opacity(0.1))
+                            .frame(width: 32, height: 32)
+                        Image(systemName: "mappin.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                    }
+                    Text(ride.toLocation)
+                        .font(.system(size: 16, weight: .medium))
+                    Spacer()
+                }
             }
-            .frame(height: 30)
-            .padding(.horizontal, 8)
-            .foregroundColor(.black)
-
-            HStack {
-                Text("Price")
-                    .font(.caption)
-                    .foregroundColor(.gray)
-                    .frame(maxWidth: .infinity)
-                Text("Seats Available")
-                    .font(.caption)
-                    .foregroundColor(.gray)
-                    .frame(maxWidth: .infinity)
-                Text("Departure Time")
-                    .font(.caption)
-                    .foregroundColor(.gray)
-                    .frame(maxWidth: .infinity)
+            
+            Divider()
+            
+            // Details Grid
+            HStack(spacing: 12) {
+                VStack(spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "philippinepeso.circle.fill")
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                        Text("\(Int(ride.pricePerSeat))")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                    }
+                    Text("Price")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(Color(red: 128/255, green: 0, blue: 0).opacity(0.05))
+                .cornerRadius(12)
+                
+                VStack(spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.2.fill")
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                        Text("\(ride.availableSeats)")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                    }
+                    Text("Seats")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(Color(red: 128/255, green: 0, blue: 0).opacity(0.05))
+                .cornerRadius(12)
+                
+                VStack(spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.fill")
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                        Text(formatTime(ride.departureTime))
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(Color(red: 128/255, green: 0, blue: 0))
+                    }
+                    Text("Time")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(Color(red: 128/255, green: 0, blue: 0).opacity(0.05))
+                .cornerRadius(12)
             }
-            .frame(height: 18)
-            .padding(.horizontal, 8)
         }
+        .padding(20)
         .background(Color.white)
-        .cornerRadius(16)
-        .shadow(color: Color(.systemGray4).opacity(0.33), radius: 2, x: 0, y: 1)
+        .cornerRadius(20)
+        .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 4)
+        .padding(.horizontal, 16)
     }
-}
-
-#Preview {
-    FindRideView()
 }

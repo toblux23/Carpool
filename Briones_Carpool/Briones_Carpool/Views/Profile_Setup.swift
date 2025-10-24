@@ -1,7 +1,4 @@
 import SwiftUI
-import FirebaseAuth
-import FirebaseFirestore
-import SwiftData
 import UIKit
 
 
@@ -13,7 +10,7 @@ struct AlertMessage: Identifiable {
 }
 
 struct MultiStepProfileSetupView: View {
-    @Environment(\.modelContext) private var modelContext
+    @EnvironmentObject var supabaseService: SupabaseService
 
     @State private var step = 1
     var onFinish: () -> Void
@@ -33,12 +30,32 @@ struct MultiStepProfileSetupView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                switch step {
-                case 1:
-                    PersonalInfoView(fullName: $fullName, phoneNumber: $phoneNumber) {
-                        step = 2
+            VStack {
+                // Sign Out Button (temporary for testing)
+                HStack {
+                    Spacer()
+                    Button(action: {
+                        Task {
+                            try? await supabaseService.signOut()
+                        }
+                    }) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "rectangle.portrait.and.arrow.right")
+                            Text("Sign Out")
+                        }
+                        .font(.caption)
+                        .foregroundColor(.red)
+                        .padding(8)
                     }
+                }
+                .padding(.horizontal)
+                
+                Group {
+                    switch step {
+                    case 1:
+                        PersonalInfoView(fullName: $fullName, phoneNumber: $phoneNumber) {
+                            step = 2
+                        }
                 case 2:
                     UserTypeView(
                         isDriver: $isDriver,
@@ -59,8 +76,9 @@ struct MultiStepProfileSetupView: View {
                         onBack: { step = 2 },
                         onFinish: saveProfile
                     )
-                default:
-                    Text("Unknown step")
+                    default:
+                        Text("Unknown step")
+                    }
                 }
             }
             .disabled(isLoading)
@@ -84,44 +102,76 @@ struct MultiStepProfileSetupView: View {
             isLoading = true
             errorMessage = nil
             do {
-                guard let user = Auth.auth().currentUser else {
+                guard let user = supabaseService.currentUser else {
                     throw NSError(domain: "Auth", code: -1, userInfo: [NSLocalizedDescriptionKey: "User not logged in"])
                 }
-                let userId = user.uid
 
-                let profileImageData = profileImage?.jpegData(compressionQuality: 0.7)
-                let licenseImageData = driverLicenseImage?.jpegData(compressionQuality: 0.7)
+                var profileImageUrl: String? = nil
+                var licenseImageUrl: String? = nil
 
-                let profileData: [String: Any] = [
-                    "userId": userId,
-                    "fullName": fullName,
-                    "phoneNumber": phoneNumber,
-                    "isDriver": isDriver,
-                    "isRider": isRider,
-                    "driverLicense": isDriver ? driverLicense : "",
-                    "updatedAt": Timestamp(date: Date()),
-                    "Status": "Pending"
-                ]
+                print("📤 Uploading images first...")
 
-                let db = Firestore.firestore()
-                try await db.collection("profiles").document(userId).setData(profileData, merge: true)
+                // Upload profile image if exists (non-blocking)
+                if let profileImage = profileImage,
+                   let imageData = profileImage.jpegData(compressionQuality: 0.7) {
+                    do {
+                        let imagePath = "\(user.id)/profile.jpg"
+                        profileImageUrl = try await supabaseService.uploadImage(imageData, bucket: "profiles", path: imagePath)
+                        print("✅ Profile image uploaded")
+                    } catch {
+                        print("⚠️ Profile image upload failed (continuing anyway): \(error)")
+                    }
+                }
 
-                let localProfile = UserProfile(
-                    userId: userId,
-                    profileImageData: profileImageData,
-                    licenseImageData: licenseImageData
+                // Upload license image if exists and user is driver (non-blocking)
+                if isDriver,
+                   let licenseImage = driverLicenseImage,
+                   let imageData = licenseImage.jpegData(compressionQuality: 0.7) {
+                    do {
+                        let imagePath = "\(user.id)/license.jpg"
+                        licenseImageUrl = try await supabaseService.uploadImage(imageData, bucket: "profiles", path: imagePath)
+                        print("✅ License image uploaded")
+                    } catch {
+                        print("⚠️ License image upload failed (continuing anyway): \(error)")
+                    }
+                }
+                
+                // Save profile with license image URL (determines driver status)
+                try await supabaseService.saveProfile(
+                    fullName: fullName,
+                    phoneNumber: phoneNumber,
+                    isDriver: isDriver,
+                    isRider: isRider,
+                    driverLicense: isDriver ? driverLicense : nil,
+                    licenseImageUrl: licenseImageUrl
                 )
+                
+                print("✅ Profile saved with driver status")
 
-                modelContext.insert(localProfile)
-                try modelContext.save()
+                // Update profile image URL if uploaded successfully
+                if let profileImageUrl = profileImageUrl {
+                    do {
+                        try await supabaseService.updateProfileImages(
+                            profileImageUrl: profileImageUrl,
+                            licenseImageUrl: nil
+                        )
+                        print("✅ Profile image URL updated")
+                    } catch {
+                        print("⚠️ Failed to update profile image URL (continuing anyway): \(error)")
+                    }
+                }
 
-                print("Profile saved remotely and images stored locally.")
-                isLoading = false
-                onFinish()
+                await MainActor.run {
+                    print("Profile saved successfully.")
+                    isLoading = false
+                    onFinish()
+                }
             } catch {
-                isLoading = false
-                errorMessage = AlertMessage(message: error.localizedDescription)
-                print("Error saving profile:", error)
+                await MainActor.run {
+                    isLoading = false
+                    errorMessage = AlertMessage(message: error.localizedDescription)
+                    print("Error saving profile:", error)
+                }
             }
         }
     }
@@ -139,43 +189,82 @@ struct PersonalInfoView: View {
 
     let darkRed = Color(red: 128/255, green: 0, blue: 0)
     @FocusState private var focusedField: Field?
+    @State private var phoneNumberValid = true
+    @State private var fullNameValid = true
 
     enum Field {
         case fullNameField
         case phoneField
     }
+    
+    private func isValidPhoneNumber(_ phone: String) -> Bool {
+        let phoneRegex = "^[+]?[0-9]{10,15}$"
+        let phonePred = NSPredicate(format: "SELF MATCHES %@", phoneRegex)
+        return phonePred.evaluate(with: phone.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "-", with: ""))
+    }
+    
+    private func isValidFullName(_ name: String) -> Bool {
+        return name.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2
+    }
 
     var body: some View {
         Form {
             Section(header: Text("Full Name").foregroundColor(darkRed)) {
-                TextField("Your full name", text: $fullName)
-                    .focused($focusedField, equals: .fullNameField)
-                    .submitLabel(.next)
-                    .onSubmit {
-                        focusedField = .phoneField
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("Your full name", text: $fullName)
+                        .focused($focusedField, equals: .fullNameField)
+                        .submitLabel(.next)
+                        .onSubmit {
+                            focusedField = .phoneField
+                        }
+                        .onChange(of: fullName) { _ in
+                            fullNameValid = fullName.isEmpty || isValidFullName(fullName)
+                        }
+                    
+                    if !fullNameValid {
+                        Text("Please enter your full name (at least 2 characters)")
+                            .font(.caption)
+                            .foregroundColor(.red)
                     }
+                }
             }
             Section(header: Text("Phone Number").foregroundColor(darkRed)) {
-                TextField("Your phone number", text: $phoneNumber)
-                    .keyboardType(.phonePad)
-                    .focused($focusedField, equals: .phoneField)
-                    .submitLabel(.done)
-                    .onSubmit {
-                        focusedField = nil
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("Your phone number", text: $phoneNumber)
+                        .keyboardType(.phonePad)
+                        .focused($focusedField, equals: .phoneField)
+                        .submitLabel(.done)
+                        .onSubmit {
+                            focusedField = nil
+                        }
+                        .onChange(of: phoneNumber) { _ in
+                            phoneNumberValid = phoneNumber.isEmpty || isValidPhoneNumber(phoneNumber)
+                        }
+                    
+                    if !phoneNumberValid {
+                        Text("Please enter a valid phone number (10-15 digits)")
+                            .font(.caption)
+                            .foregroundColor(.red)
                     }
+                }
             }
             Button(action: {
                 focusedField = nil
+                guard isValidFullName(fullName) && isValidPhoneNumber(phoneNumber) else {
+                    fullNameValid = isValidFullName(fullName)
+                    phoneNumberValid = isValidPhoneNumber(phoneNumber)
+                    return
+                }
                 onNext()
             }) {
                 Text("Next")
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(darkRed)
+                    .background((fullNameValid && phoneNumberValid && !fullName.isEmpty && !phoneNumber.isEmpty) ? darkRed : Color.gray)
                     .foregroundColor(.white)
                     .cornerRadius(8)
             }
-            .disabled(fullName.isEmpty || phoneNumber.isEmpty)
+            .disabled(fullName.isEmpty || phoneNumber.isEmpty || !fullNameValid || !phoneNumberValid)
         }
     }
 }
@@ -190,6 +279,12 @@ struct UserTypeView: View {
 
     let darkRed = Color(red: 128/255, green: 0, blue: 0)
     @State private var showingLicenseImagePicker = false
+    @State private var licenseValid = true
+    
+    private func isValidDriverLicense(_ license: String) -> Bool {
+        let trimmed = license.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count >= 5 // Basic validation for license number length
+    }
 
     var body: some View {
         ScrollView {
@@ -221,9 +316,20 @@ struct UserTypeView: View {
                         Text("Driver License Number")
                             .font(.headline)
                             .foregroundColor(darkRed)
-                        TextField("Enter license number", text: $driverLicense)
-                            .textFieldStyle(RoundedBorderTextFieldStyle())
-                            .autocapitalization(.allCharacters)
+                        VStack(alignment: .leading, spacing: 4) {
+                            TextField("Enter license number", text: $driverLicense)
+                                .textFieldStyle(RoundedBorderTextFieldStyle())
+                                .autocapitalization(.allCharacters)
+                                .onChange(of: driverLicense) { _ in
+                                    licenseValid = driverLicense.isEmpty || isValidDriverLicense(driverLicense)
+                                }
+                            
+                            if !licenseValid {
+                                Text("Please enter a valid license number (at least 5 characters)")
+                                    .font(.caption)
+                                    .foregroundColor(.red)
+                            }
+                        }
 
                         Text("Driver's License Picture")
                             .font(.headline)
@@ -260,11 +366,18 @@ struct UserTypeView: View {
                     .foregroundColor(darkRed)
                     Spacer()
                     Button("Next") {
+                        guard isRider || isDriver else { return }
+                        if isDriver {
+                            licenseValid = isValidDriverLicense(driverLicense)
+                            guard licenseValid && !driverLicense.isEmpty && driverLicenseImage != nil else {
+                                return
+                            }
+                        }
                         onNext()
                     }
-                    .disabled(!isRider && !isDriver || (isDriver && (driverLicense.isEmpty || driverLicenseImage == nil)))
+                    .disabled(!isRider && !isDriver || (isDriver && (driverLicense.isEmpty || !licenseValid || driverLicenseImage == nil)))
                     .padding()
-                    .background((isRider || isDriver) ? darkRed : Color.gray)
+                    .background((isRider || isDriver) && (!isDriver || (licenseValid && !driverLicense.isEmpty && driverLicenseImage != nil)) ? darkRed : Color.gray)
                     .foregroundColor(.white)
                     .cornerRadius(8)
                 }
